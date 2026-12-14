@@ -199,6 +199,10 @@ const indicator = {
 ## Changelog
 ### **WORK IN PROGRESS**
 - (@GermanBluefox) Updated packages: `@iobroker/gui-components` 10.4.10, `@iobroker/json-config` 10.1.27, MUI 9.6
+- (@GermanBluefox) Controls with a media `role` are shown as one player (cover, title, progress, transport, volume); play/pause on the card
+- (@GermanBluefox) Actions and controls with `needsConnection` are hidden or disabled while the device is disconnected
+- (@GermanBluefox) Cameras (`link.camera`): picture on the card, big view with PTZ, presets and events
+- (@GermanBluefox) Control icons `previous`/`next` were empty; they are shown as skip symbols now
 
 ### 10.1.0 (2026-11-05)
 - (@GermanBluefox) Redesigned the device cards (big and small): device tile with a live connection LED, compact status pills that are only tinted when a value needs attention, a facts grid and an action footer

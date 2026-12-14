@@ -5,6 +5,7 @@ export type {
     ActionPlacement,
     ConfigConnectionType,
     ControlBase,
+    ControlRole,
     ControlState,
     DeviceDetails,
     DeviceId,

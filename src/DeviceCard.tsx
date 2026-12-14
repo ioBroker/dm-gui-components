@@ -1,5 +1,11 @@
 import React, { PureComponent, useState, type JSX } from 'react';
-import { Close as CloseIcon, VideogameAsset as ControlIcon, MoreVert as MoreVertIcon } from '@mui/icons-material';
+import {
+    Close as CloseIcon,
+    VideogameAsset as ControlIcon,
+    MoreVert as MoreVertIcon,
+    QueueMusic as PlayerIcon,
+    Videocam as CameraIcon,
+} from '@mui/icons-material';
 import {
     Button,
     Dialog,
@@ -28,6 +34,8 @@ import {
 } from '@iobroker/gui-components';
 import DeviceActionButton from './DeviceActionButton';
 import DeviceControlComponent from './DeviceControl';
+import { MediaPlayButton, MediaPlayer, isMediaControl } from './MediaPlayer';
+import { CameraDialog, CameraTile, isCameraControl, isCameraDevice } from './CameraView';
 import DeviceImageUpload from './DeviceImageUpload';
 import DeviceStatusComponent, { DeviceLed } from './DeviceStatus';
 import JsonConfig from './JsonConfig';
@@ -47,7 +55,7 @@ import type {
 
 import { getText, getTranslation } from './Utils';
 import { ensureDmStyles, getThemeVars } from './styles';
-import type { StateOrObjectHandler } from './StateOrObjectHandler';
+import type { StateOrObjectHandler, StateOrObjectSubscription } from './StateOrObjectHandler';
 import type { ResolvedDeviceFields } from './DeviceFields';
 
 // The type moved to `DeviceFields` together with the filtering itself. Re-exported here, because it
@@ -186,8 +194,15 @@ interface DeviceCardState {
     details: DeviceDetails | null;
     data: Record<string, any>;
     showControlDialog: boolean;
+    /** The big view of the camera is open */
+    showCamera: boolean;
     /** Icon read from the file storage or picked by the user. Overrides `fields.icon` */
     localIcon?: string;
+    /**
+     * The connection of the device, live. Only watched if an action or a control needs the connection
+     * (`needsConnection`): those are hidden or disabled while it is `disconnected`.
+     */
+    connection?: string;
 }
 
 /**
@@ -206,6 +221,21 @@ export default class DeviceCard extends PureComponent<DeviceCardProps, DeviceCar
     /** True as long as the component is mounted; guards the asynchronous icon loading */
     private mounted = false;
 
+    /** Subscription of the connection, see `DeviceCardState.connection` */
+    private connectionSubscription: Promise<StateOrObjectSubscription> | null = null;
+
+    /** Identifies the current subscription of the connection: values of an older one are dropped */
+    private connectionToken: object | null = null;
+
+    /**
+     * The controls of the camera and of the player, filtered once per list of controls: the same array as long as
+     * the controls stay, so the camera and the player do not subscribe their states anew on each rendering
+     */
+    private roleControls: { controls?: DeviceControl[]; camera: DeviceControl[]; media: DeviceControl[] } = {
+        camera: [],
+        media: [],
+    };
+
     constructor(props: DeviceCardProps) {
         super(props);
         ensureDmStyles();
@@ -217,6 +247,7 @@ export default class DeviceCard extends PureComponent<DeviceCardProps, DeviceCar
             details: null,
             data: {},
             showControlDialog: false,
+            showCamera: false,
             // Take a known icon over directly, so a card that is scrolled back into view does not flicker
             localIcon: cacheKey ? fileIconCache.get(cacheKey) : undefined,
         };
@@ -270,9 +301,67 @@ export default class DeviceCard extends PureComponent<DeviceCardProps, DeviceCar
     componentDidMount(): void {
         this.mounted = true;
         void this.fetchIcon().catch(e => console.error(e));
+        this.watchConnection();
+    }
+
+    /** True if an action or a control of the device works only while it is connected */
+    private needsConnection(): boolean {
+        return (
+            !!this.props.device.actions?.some(action => action.needsConnection) ||
+            !!this.props.device.controls?.some(control => control.needsConnection)
+        );
+    }
+
+    /** Watches the connection of the device, if anything depends on it */
+    private watchConnection(): void {
+        this.unwatchConnection();
+        if (!this.needsConnection()) {
+            if (this.state.connection !== undefined) {
+                this.setState({ connection: undefined });
+            }
+            return;
+        }
+        const status = getStatusList(this.props.device)[0];
+        const item = typeof status === 'string' ? status : status?.connection;
+        const token = {};
+        this.connectionToken = token;
+        // The handler shares the subscription with the LED of the card, so this costs no extra round trip.
+        // For a plain value the callback comes at once, still inside `addListener`.
+        this.connectionSubscription = this.props.stateOrObjectHandler.addListener<string>(item, connection => {
+            if (this.mounted && this.connectionToken === token && connection !== this.state.connection) {
+                this.setState({ connection });
+            }
+        });
+    }
+
+    private unwatchConnection(): void {
+        this.connectionToken = null;
+        if (this.connectionSubscription) {
+            const subscription = this.connectionSubscription;
+            this.connectionSubscription = null;
+            void subscription.then(sub => sub.unsubscribe());
+        }
+    }
+
+    /** True if the device is disconnected: actions and controls with `needsConnection` do not work now */
+    private isOffline(): boolean {
+        return this.state.connection === 'disconnected';
+    }
+
+    /** The actions of the device without the ones that do not work while it is disconnected */
+    private getActions(): DeviceAction[] | undefined {
+        const actions = this.props.device.actions;
+        return this.isOffline() ? actions?.filter(action => !action.needsConnection) : actions;
     }
 
     componentDidUpdate(prevProps: DeviceCardProps): void {
+        if (
+            prevProps.device.status !== this.props.device.status ||
+            prevProps.device.actions !== this.props.device.actions ||
+            prevProps.device.controls !== this.props.device.controls
+        ) {
+            this.watchConnection();
+        }
         // The icon is looked up in the file storage under `<manufacturer>_<model>`. Both may be bound
         // to a state or an object and therefore arrive only after the first render.
         if (
@@ -286,6 +375,7 @@ export default class DeviceCard extends PureComponent<DeviceCardProps, DeviceCar
 
     componentWillUnmount(): void {
         this.mounted = false;
+        this.unwatchConnection();
     }
 
     /**
@@ -374,7 +464,7 @@ export default class DeviceCard extends PureComponent<DeviceCardProps, DeviceCar
                 }
                 return (
                     <DeviceControlComponent
-                        disabled={false}
+                        disabled={this.isOffline() && !!control.needsConnection}
                         key={control.id}
                         control={control}
                         socket={this.props.socket}
@@ -387,20 +477,158 @@ export default class DeviceCard extends PureComponent<DeviceCardProps, DeviceCar
             });
     }
 
+    /** The controls of the camera and of the player, see `roleControls` */
+    private getRoleControls(): { camera: DeviceControl[]; media: DeviceControl[] } {
+        const controls = this.props.device.controls;
+        if (this.roleControls.controls !== controls) {
+            const list = controls || [];
+            this.roleControls = {
+                controls,
+                camera: isCameraDevice(list) ? list.filter(isCameraControl) : [],
+                media: list.filter(isMediaControl),
+            };
+        }
+        return this.roleControls;
+    }
+
+    /** The controls that are not part of the camera: the camera has its picture and its big view */
+    private getOtherControls(): DeviceControl[] {
+        const controls = this.props.device.controls || [];
+        const camera = this.getRoleControls().camera;
+        return camera.length ? controls.filter(control => !camera.includes(control)) : controls;
+    }
+
+    /** The controls of the device that work now: without the ones that need the connection while it is lost */
+    private getUsableControls(): DeviceControl[] {
+        const controls = this.getOtherControls();
+        return this.isOffline() ? controls.filter(control => !control.needsConnection) : controls;
+    }
+
+    /** The controls with a media role: shown together as one player */
+    private getMediaControls(): DeviceControl[] {
+        return this.getRoleControls().media;
+    }
+
+    /** The controls with a camera role, if the device has a camera (`link.camera`) */
+    private getCameraControls(): DeviceControl[] {
+        return this.getRoleControls().camera;
+    }
+
+    /** The camera can show pictures now: not while the connection it needs is lost */
+    private isCameraUsable(): boolean {
+        const picture = this.getCameraControls().find(control => control.role === 'link.camera');
+        return !!picture && !(this.isOffline() && picture.needsConnection);
+    }
+
+    closeCamera = (): void => this.setState({ showCamera: false });
+
+    openCamera = (): void => this.setState({ showCamera: true });
+
+    renderCameraDialog(): JSX.Element | null {
+        if (!this.state.showCamera || !this.props.alive) {
+            return null;
+        }
+        return (
+            <Dialog
+                open={!0}
+                maxWidth={false}
+                onClose={this.closeCamera}
+                slotProps={{ paper: { className: 'dm-cam-paper' } }}
+            >
+                <CameraDialog
+                    deviceId={this.props.device.id}
+                    controls={this.getCameraControls()}
+                    socket={this.props.socket}
+                    controlHandler={this.props.controlHandler}
+                    controlStateHandler={this.props.controlStateHandler}
+                    name={this.props.fields.name || ''}
+                    offline={this.isOffline()}
+                    accent={this.props.theme.palette.primary.main}
+                    onClose={this.closeCamera}
+                />
+            </Dialog>
+        );
+    }
+
+    /** The button that opens the big view of the camera, next to the controls */
+    renderCameraButton(): JSX.Element | null {
+        if (!this.getCameraControls().length || !this.isCameraUsable()) {
+            return null;
+        }
+        return (
+            <Tooltip
+                title={getTranslation('cameraOpen')}
+                slotProps={tooltipSlotProps}
+            >
+                <span>
+                    <IconButton
+                        size="small"
+                        color="primary"
+                        disabled={!this.props.alive}
+                        aria-label={getTranslation('cameraOpen')}
+                        onClick={this.openCamera}
+                    >
+                        <CameraIcon className="dm-ani dm-ani-tick" />
+                    </IconButton>
+                </span>
+            </Tooltip>
+        );
+    }
+
+    closeControlDialog = (): void => this.setState({ showControlDialog: false });
+
     renderControlDialog(): JSX.Element | null {
         if (!this.state.showControlDialog || !this.props.alive) {
             return null;
         }
         const colors = { primary: '#111', secondary: '#888' };
-        const allControls = this.props.device.controls || [];
+        const allControls = this.getOtherControls();
+        const mediaControls = this.getMediaControls();
+
+        if (mediaControls.length) {
+            // A player: the controls with a media role together, the others below it as usual
+            const otherControls = allControls.filter(control => !isMediaControl(control));
+            return (
+                <Dialog
+                    open={!0}
+                    maxWidth={false}
+                    onClose={this.closeControlDialog}
+                    slotProps={{ paper: { className: 'dm-mp-paper' } }}
+                >
+                    <MediaPlayer
+                        deviceId={this.props.device.id}
+                        controls={mediaControls}
+                        socket={this.props.socket}
+                        controlHandler={this.props.controlHandler}
+                        controlStateHandler={this.props.controlStateHandler}
+                        name={this.props.fields.name || ''}
+                        offline={this.isOffline()}
+                        accent={this.props.theme.palette.primary.main}
+                        onClose={this.closeControlDialog}
+                    />
+                    {otherControls.length ? (
+                        <div
+                            className="dm-mp-extra"
+                            style={{
+                                backgroundColor: this.props.theme.palette.background.paper,
+                                color: this.props.theme.palette.text.primary,
+                            }}
+                        >
+                            {this.renderControlItems(otherControls, otherControls, colors)}
+                        </div>
+                    ) : null}
+                </Dialog>
+            );
+        }
+
         return (
             <Dialog
                 open={!0}
-                onClose={() => this.setState({ showControlDialog: false })}
+                onClose={this.closeControlDialog}
             >
                 <DialogTitle style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                     {this.props.fields.name}
-                    <IconButton onClick={() => this.setState({ showControlDialog: false })}>
+                    <IconButton onClick={this.closeControlDialog}>
                         <CloseIcon />
                     </IconButton>
                 </DialogTitle>
@@ -412,11 +640,64 @@ export default class DeviceCard extends PureComponent<DeviceCardProps, DeviceCar
     }
 
     renderControls(): JSX.Element | null {
+        const camera = this.renderCameraButton();
+        const others = this.renderOtherControls();
+        if (camera && others) {
+            return (
+                <>
+                    {camera}
+                    {others}
+                </>
+            );
+        }
+        return camera || others;
+    }
+
+    /** The controls besides the camera: play/pause and the player, one control directly, or the control dialog */
+    renderOtherControls(): JSX.Element | null {
         const colors = { primary: '#111', secondary: '#888' };
-        const firstControl = this.props.device.controls?.[0];
+        const controls = this.getUsableControls();
+        if (!controls.length) {
+            return null;
+        }
+
+        const mediaControls = this.getMediaControls();
+        if (mediaControls.length) {
+            // A player: play/pause right on the card, the whole player in the dialog
+            return (
+                <>
+                    <MediaPlayButton
+                        deviceId={this.props.device.id}
+                        controls={mediaControls}
+                        socket={this.props.socket}
+                        controlHandler={this.props.controlHandler}
+                        controlStateHandler={this.props.controlStateHandler}
+                        disabled={!this.props.alive}
+                        offline={this.isOffline()}
+                    />
+                    <Tooltip
+                        title={getTranslation('mediaOpenPlayer')}
+                        slotProps={tooltipSlotProps}
+                    >
+                        <span>
+                            <IconButton
+                                size="small"
+                                color="primary"
+                                disabled={!this.props.alive}
+                                aria-label={getTranslation('mediaOpenPlayer')}
+                                onClick={() => this.setState({ showControlDialog: true })}
+                            >
+                                <PlayerIcon className="dm-ani dm-ani-tick" />
+                            </IconButton>
+                        </span>
+                    </Tooltip>
+                </>
+            );
+        }
+
+        const firstControl = controls[0];
         if (
-            this.props.device.controls?.length === 1 &&
-            firstControl &&
+            controls.length === 1 &&
             (firstControl.type === 'icon' || firstControl.type === 'switch') &&
             !firstControl.label
         ) {
@@ -434,20 +715,17 @@ export default class DeviceCard extends PureComponent<DeviceCardProps, DeviceCar
             );
         }
 
-        if (this.props.device.controls?.length) {
-            // place a button and show a control dialog
-            return (
-                <IconButton
-                    size="small"
-                    color="primary"
-                    disabled={!this.props.alive}
-                    onClick={() => this.setState({ showControlDialog: true })}
-                >
-                    <ControlIcon className="dm-ani dm-ani-tick" />
-                </IconButton>
-            );
-        }
-        return null;
+        // place a button and show a control dialog
+        return (
+            <IconButton
+                size="small"
+                color="primary"
+                disabled={!this.props.alive}
+                onClick={() => this.setState({ showControlDialog: true })}
+            >
+                <ControlIcon className="dm-ani dm-ani-tick" />
+            </IconButton>
+        );
     }
 
     /**
@@ -475,7 +753,7 @@ export default class DeviceCard extends PureComponent<DeviceCardProps, DeviceCar
     /** True if at least one action is left for the button row at the bottom of the card */
     private hasFooterActions(): boolean {
         const statusActionIds = this.getStatusActionIds();
-        return !!this.props.device.actions?.some(action => !statusActionIds.has(action.id));
+        return !!this.getActions()?.some(action => !statusActionIds.has(action.id));
     }
 
     /** Resolve how a custom indicator behaves on click by looking up the referenced action */
@@ -483,6 +761,8 @@ export default class DeviceCard extends PureComponent<DeviceCardProps, DeviceCar
         actionId: string,
     ): { onClick?: () => void; url?: string; disabled?: boolean } | undefined => {
         const action = this.props.device.actions?.find(a => a.id === actionId);
+        // The indicator stays, but a click on it does nothing while the action cannot work
+        const unavailable = !!action?.needsConnection && this.isOffline();
         if (!action) {
             console.warn(
                 `Indicator of device ${JSON.stringify(this.props.device.id)} references the unknown action "${actionId}"`,
@@ -491,12 +771,12 @@ export default class DeviceCard extends PureComponent<DeviceCardProps, DeviceCar
         }
 
         if ('url' in action && action.url) {
-            return { url: getTranslation(action.url), disabled: action.disabled };
+            return { url: getTranslation(action.url), disabled: action.disabled || unavailable };
         }
 
         return {
             onClick: this.props.deviceHandler(this.props.device.id, action),
-            disabled: action.disabled,
+            disabled: action.disabled || unavailable,
         };
     };
 
@@ -504,7 +784,7 @@ export default class DeviceCard extends PureComponent<DeviceCardProps, DeviceCar
     renderIndicators(): JSX.Element | null {
         const reserved: string[] = [ACTIONS.STATUS, ACTIONS.ENABLE_DISABLE, ACTIONS.UPDATE, ACTIONS.BATTERY];
         const statusActions: DeviceAction[] =
-            this.props.device.actions?.filter(a => a.placement === 'status' && !reserved.includes(a.id)) || [];
+            this.getActions()?.filter(a => a.placement === 'status' && !reserved.includes(a.id)) || [];
 
         // An indicator switched off by the user is not shown at all. An action referenced by it stays
         // out of the footer too, as hiding the indicator was an explicit decision of the user.
@@ -541,7 +821,7 @@ export default class DeviceCard extends PureComponent<DeviceCardProps, DeviceCar
 
     renderActions(): JSX.Element[] | null {
         const statusActionIds = this.getStatusActionIds();
-        const actions = this.props.device.actions?.filter(a => !statusActionIds.has(a.id));
+        const actions = this.getActions()?.filter(a => !statusActionIds.has(a.id));
 
         return actions?.length
             ? actions.map(a => (
@@ -810,7 +1090,22 @@ export default class DeviceCard extends PureComponent<DeviceCardProps, DeviceCar
                     {this.renderEnabled(small)}
                 </div>
                 {this.renderFacts()}
-                {this.props.device.customInfo ? (
+                {this.getCameraControls().length ? (
+                    // the camera instead of `customInfo`: there the adapter keeps the picture for older GUIs
+                    <div className="dm-custom">
+                        <CameraTile
+                            deviceId={this.props.device.id}
+                            controls={this.getCameraControls()}
+                            socket={this.props.socket}
+                            controlStateHandler={this.props.controlStateHandler}
+                            name={name}
+                            offline={this.isOffline()}
+                            disabled={!this.props.alive}
+                            paused={this.state.showCamera}
+                            onOpen={this.openCamera}
+                        />
+                    </div>
+                ) : this.props.device.customInfo ? (
                     <div className="dm-custom">
                         <JsonConfig
                             instanceId={this.props.instanceId}
@@ -828,7 +1123,7 @@ export default class DeviceCard extends PureComponent<DeviceCardProps, DeviceCar
                         />
                     </div>
                 ) : null}
-                {this.hasFooterActions() || this.props.device.controls?.length ? (
+                {this.hasFooterActions() || this.getUsableControls().length || this.isCameraUsable() ? (
                     <div className="dm-foot">
                         {this.renderActions()}
                         <div className="dm-foot-end">{this.renderControls()}</div>
@@ -836,6 +1131,7 @@ export default class DeviceCard extends PureComponent<DeviceCardProps, DeviceCar
                 ) : null}
                 {this.renderDialog()}
                 {this.renderControlDialog()}
+                {this.renderCameraDialog()}
             </div>
         );
     }

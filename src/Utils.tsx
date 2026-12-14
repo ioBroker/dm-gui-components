@@ -28,6 +28,8 @@ import {
     Refresh,
     Search,
     Settings,
+    SkipNext,
+    SkipPrevious,
     Stop,
     Visibility,
     Upgrade,
@@ -169,8 +171,8 @@ function getFaIcon(icon: string, color?: string): React.JSX.Element | null {
  * - play
  * - stop
  * - pause
- * - forward, next
- * - rewind, previous
+ * - next, previous (track)
+ * - forward, rewind
  * - lamp, light
  * - backlight
  * - dimmer
@@ -231,10 +233,16 @@ function getIconByName(
     if (is('pause')) {
         return <Pause style={{ color }} />;
     }
-    if (is('forward', 'next')) {
+    if (is('next')) {
+        return animated(SkipNext, HOVER.nudge, color);
+    }
+    if (is('previous')) {
+        return <SkipPrevious style={{ color }} />;
+    }
+    if (is('forward')) {
         return animated(FastForward, HOVER.nudge, color);
     }
-    if (is('rewind', 'previous')) {
+    if (is('rewind')) {
         return <FastRewind style={{ color }} />;
     }
     if (is('lamp', 'light')) {
@@ -351,7 +359,8 @@ export function renderControlIcon(
     if (!noDefaultIcon) {
         return getIconByName(action.id, action.icon, color);
     }
-    return null;
+    // Without the fallback symbol, an icon given by name (e.g. "previous") is still shown
+    return action.icon ? getIconByName(action.icon, undefined, color, true) : null;
 }
 
 /**
