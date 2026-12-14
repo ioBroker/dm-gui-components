@@ -197,7 +197,7 @@ const indicator = {
 -->
 
 ## Changelog
-### **WORK IN PROGRESS**
+### 10.2.0 (2026-12-14)
 - (@GermanBluefox) Updated packages: `@iobroker/gui-components` 10.4.10, `@iobroker/json-config` 10.1.27, MUI 9.6
 - (@GermanBluefox) Controls with a media `role` are shown as one player (cover, title, progress, transport, volume); play/pause on the card
 - (@GermanBluefox) Actions and controls with `needsConnection` are hidden or disabled while the device is disconnected
