@@ -49,8 +49,15 @@ interface DeviceCardState {
     details: DeviceDetails | null;
     data: Record<string, any>;
     showControlDialog: boolean;
+    /** The big view of the camera is open */
+    showCamera: boolean;
     /** Icon read from the file storage or picked by the user. Overrides `fields.icon` */
     localIcon?: string;
+    /**
+     * The connection of the device, live. Only watched if an action or a control needs the connection
+     * (`needsConnection`): those are hidden or disabled while it is `disconnected`.
+     */
+    connection?: string;
 }
 /**
  * Device Card Component.
@@ -67,6 +74,15 @@ interface DeviceCardState {
 export default class DeviceCard extends PureComponent<DeviceCardProps, DeviceCardState> {
     /** True as long as the component is mounted; guards the asynchronous icon loading */
     private mounted;
+    /** Subscription of the connection, see `DeviceCardState.connection` */
+    private connectionSubscription;
+    /** Identifies the current subscription of the connection: values of an older one are dropped */
+    private connectionToken;
+    /**
+     * The controls of the camera and of the player, filtered once per list of controls: the same array as long as
+     * the controls stay, so the camera and the player do not subscribe their states anew on each rendering
+     */
+    private roleControls;
     constructor(props: DeviceCardProps);
     /**
      * Key of the icon in the file storage, or `null` if the device brings its own icon.
@@ -77,6 +93,15 @@ export default class DeviceCard extends PureComponent<DeviceCardProps, DeviceCar
     private static iconCacheKey;
     fetchIcon(): Promise<void>;
     componentDidMount(): void;
+    /** True if an action or a control of the device works only while it is connected */
+    private needsConnection;
+    /** Watches the connection of the device, if anything depends on it */
+    private watchConnection;
+    private unwatchConnection;
+    /** True if the device is disconnected: actions and controls with `needsConnection` do not work now */
+    private isOffline;
+    /** The actions of the device without the ones that do not work while it is disconnected */
+    private getActions;
     componentDidUpdate(prevProps: DeviceCardProps): void;
     componentWillUnmount(): void;
     /**
@@ -92,8 +117,28 @@ export default class DeviceCard extends PureComponent<DeviceCardProps, DeviceCar
         primary: string;
         secondary: string;
     }, parentGroupId?: string): JSX.Element[];
+    /** The controls of the camera and of the player, see `roleControls` */
+    private getRoleControls;
+    /** The controls that are not part of the camera: the camera has its picture and its big view */
+    private getOtherControls;
+    /** The controls of the device that work now: without the ones that need the connection while it is lost */
+    private getUsableControls;
+    /** The controls with a media role: shown together as one player */
+    private getMediaControls;
+    /** The controls with a camera role, if the device has a camera (`link.camera`) */
+    private getCameraControls;
+    /** The camera can show pictures now: not while the connection it needs is lost */
+    private isCameraUsable;
+    closeCamera: () => void;
+    openCamera: () => void;
+    renderCameraDialog(): JSX.Element | null;
+    /** The button that opens the big view of the camera, next to the controls */
+    renderCameraButton(): JSX.Element | null;
+    closeControlDialog: () => void;
     renderControlDialog(): JSX.Element | null;
     renderControls(): JSX.Element | null;
+    /** The controls besides the camera: play/pause and the player, one control directly, or the control dialog */
+    renderOtherControls(): JSX.Element | null;
     /**
      * IDs of all actions that are not rendered as a normal button in the footer, because they
      * already have their place in the status line: the reserved actions, the actions with

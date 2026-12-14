@@ -1,5 +1,5 @@
 import React from 'react';
-import { Add, Article, BatteryAlert, BatteryChargingFull, BatteryFull, Bluetooth, BluetoothDisabled, Edit, FastForward, FastRewind, Fluorescent, Group, Info, Lightbulb, Link as LinkIcon, LinkOff, NotListedLocation, Pause, Person, PlayArrow, Power, QrCode, QuestionMark, Refresh, Search, Settings, Stop, Visibility, Upgrade, WbIncandescent, Wifi, WifiOff, Launch, } from '@mui/icons-material';
+import { Add, Article, BatteryAlert, BatteryChargingFull, BatteryFull, Bluetooth, BluetoothDisabled, Edit, FastForward, FastRewind, Fluorescent, Group, Info, Lightbulb, Link as LinkIcon, LinkOff, NotListedLocation, Pause, Person, PlayArrow, Power, QrCode, QuestionMark, Refresh, Search, Settings, SkipNext, SkipPrevious, Stop, Visibility, Upgrade, WbIncandescent, Wifi, WifiOff, Launch, } from '@mui/icons-material';
 import { I18n, Icon, IconPlayPause, IconTrash } from '@iobroker/gui-components';
 /**
  * Class of an action symbol that shows what its button does while the mouse is over the button
@@ -120,8 +120,8 @@ function getFaIcon(icon, color) {
  * - play
  * - stop
  * - pause
- * - forward, next
- * - rewind, previous
+ * - next, previous (track)
+ * - forward, rewind
  * - lamp, light
  * - backlight
  * - dimmer
@@ -176,10 +176,16 @@ function getIconByName(name, altName, color, noDefaultIcon) {
     if (is('pause')) {
         return React.createElement(Pause, { style: { color } });
     }
-    if (is('forward', 'next')) {
+    if (is('next')) {
+        return animated(SkipNext, HOVER.nudge, color);
+    }
+    if (is('previous')) {
+        return React.createElement(SkipPrevious, { style: { color } });
+    }
+    if (is('forward')) {
         return animated(FastForward, HOVER.nudge, color);
     }
-    if (is('rewind', 'previous')) {
+    if (is('rewind')) {
         return React.createElement(FastRewind, { style: { color } });
     }
     if (is('lamp', 'light')) {
@@ -271,7 +277,8 @@ export function renderControlIcon(action, colors, value, noDefaultIcon) {
     if (!noDefaultIcon) {
         return getIconByName(action.id, action.icon, color);
     }
-    return null;
+    // Without the fallback symbol, an icon given by name (e.g. "previous") is still shown
+    return action.icon ? getIconByName(action.icon, undefined, color, true) : null;
 }
 /**
  * Render an icon that is given as a plain name (and not as a part of an action or control)
