@@ -70,7 +70,7 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tsc-alias": "^1.9.12",
-    "typescript": "~6.0.3"
+    "typescript": "~7.1.2"
   },
   "overrides": {
     "react": "^19.3.1",
